@@ -1,0 +1,12 @@
+# FastAPI and web server
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+python-multipart==0.0.6
+
+# Minimal deps for simplified chatbot
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+gpt4all==2.0.2
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+python-dotenv==1.0.0
