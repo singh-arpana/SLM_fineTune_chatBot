@@ -21,7 +21,7 @@ wheels/
 *.egg
 MANIFEST
 
-# Virtual envi directories
+# Virtual environments folders
 #venv/
 env/
 ENV/
