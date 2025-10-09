@@ -231,3 +231,5 @@ Storage: Model stored in models/gpt4all-falcon-q4_0.gguf
 Inference: Runs locally on your CPU using the downloaded file
 No API: Everything happens on your machine
 So we're using a pre-trained, downloaded model that runs locally - not fine-tuned, but definitely downloaded and stored on your system.
+
+End
