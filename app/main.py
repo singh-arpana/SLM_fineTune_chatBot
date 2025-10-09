@@ -1,4 +1,5 @@
 """
+file name- main.py
 SLM Chatbot API - Main FastAPI Application
 A lightweight AI-driven chatbot system for HR assessment domain
 """
@@ -8,13 +9,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import uvicorn
 import os
+import time
 from typing import List, Optional
 import logging
 
 from .config import settings
 from .services.slm_service import SLMService
 from .services.kb_loader import KnowledgeBase
-from .models.schemas import ChatRequest, ChatResponse
+from .models.schemas import ChatRequest, ChatResponse, ConversationMessage
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -39,6 +41,9 @@ app.add_middleware(
 # Initialize services
 kb = KnowledgeBase()
 slm_service = SLMService()
+
+# Timeout configuration (30 seconds) - can be overridden by settings
+CONVERSATION_TIMEOUT = getattr(settings, 'CONVERSATION_TIMEOUT', 30.0)
 
 @app.on_event("startup")
 async def startup_event():
@@ -67,41 +72,114 @@ async def health_check():
         "slm_service": await slm_service.get_status()
     }
 
-# Removed upload endpoints to enforce static KB usage
-
 @app.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
-    """Chat with the AI assistant"""
+    """Chat with the AI assistant using conversation format"""
     try:
-        q = (request.query or "").strip()
-        if not q:
-            raise HTTPException(status_code=400, detail="Query must be a non-empty string")
-
+        current_time = time.time()
+        
+        # Get the user's current statement
+        user_statement = (request.statement or "").strip()
+        
+        # Check for timeout (30 seconds since last activity)
+        if request.last_activity_time and (current_time - request.last_activity_time) > CONVERSATION_TIMEOUT:
+            # Timeout occurred - end conversation
+            updated_conversation = request.conversation.copy()
+            timeout_message = "Since I haven't heard back, I'll go ahead and close this chat. Have a great day!"
+            updated_conversation.append(ConversationMessage(role="agent", message=timeout_message))
+            
+            return ChatResponse(
+                statement="",
+                conversation=updated_conversation,
+                completed=True
+            )
+        
+        # Check if this is a new conversation (empty statement and minimal history)
+        if not user_statement:
+            # Return the default opening message
+            return ChatResponse(
+                statement="",
+                conversation=[ConversationMessage(role="agent", message="Hi! How may I help you today?")],
+                completed=False
+            )
+        
+        # Check if this is a closing response
+        closing_phrases = [
+            "thanks", "thank you", "thankyou", "thnx", "ty",
+            "done", "okay", "ok", "k", 
+            "that's all", "that's it", "thats all", "thats it",
+            "goodbye", "bye", "good bye", "see you", 
+            "have a good day", "have a great day", "have a nice day",
+            "no more questions", "nothing else", "i'm good", "im good",
+            "all set", "that helps", "got it"
+        ]
+        
+        # Check if user statement is a closing phrase (not a question)
+        user_lower = user_statement.lower()
+        is_closing = any(phrase in user_lower for phrase in closing_phrases)
+        is_question = "?" in user_statement or any(q in user_lower for q in ["what", "how", "when", "where", "why", "who", "which", "can", "could", "would", "should", "is", "are", "do", "does"])
+        
+        if is_closing and not is_question:
+            # End the conversation politely
+            updated_conversation = request.conversation.copy()
+            updated_conversation.append(ConversationMessage(role="user", message=user_statement))
+            updated_conversation.append(ConversationMessage(role="agent", message="I'm glad I could help. Have a great day!"))
+            
+            return ChatResponse(
+                statement=user_statement,
+                conversation=updated_conversation,
+                completed=True
+            )
+        
+        # Add user's statement to conversation
+        updated_conversation = request.conversation.copy()
+        updated_conversation.append(ConversationMessage(role="user", message=user_statement))
+        
         # Try direct-answer heuristics first
         try:
-            direct = kb.direct_answer(q)
+            direct = kb.direct_answer(user_statement)
         except FileNotFoundError:
             logger.error(f"KB file missing at {settings.KB_FILE_PATH}")
-            raise HTTPException(status_code=500, detail="Knowledge base file is missing. Please add the file and restart.")
+            raise HTTPException(
+                status_code=500, 
+                detail="Knowledge base file is missing. Please add the file and restart."
+            )
 
         if direct:
-            return ChatResponse(response=direct, confidence=1.0)
+            # Add direct answer to conversation
+            updated_conversation.append(ConversationMessage(role="agent", message=direct))
+            return ChatResponse(
+                statement=user_statement,
+                conversation=updated_conversation,
+                completed=False
+            )
 
         # Otherwise retrieve relevant snippets from the static KB
-        relevant_docs = kb.retrieve(q)
+        relevant_docs = kb.retrieve(user_statement)
         if not relevant_docs:
-            return ChatResponse(response="Sorry, we do not have an answer for this.", confidence=0.0)
+            # Add fallback response to conversation
+            fallback_response = "Sorry, we do not have an answer for this."
+            updated_conversation.append(ConversationMessage(role="agent", message=fallback_response))
+            return ChatResponse(
+                statement=user_statement,
+                conversation=updated_conversation,
+                completed=False
+            )
 
-        # Generate response using SLM
+        # Generate response using SLM with conversation history
         response = await slm_service.generate_response(
-            query=q,
+            query=user_statement,
             context_documents=relevant_docs,
-            conversation_history=[]
+            conversation_history=request.conversation
         )
 
+        # Add SLM response to conversation
+        updated_conversation.append(ConversationMessage(role="agent", message=response["answer"]))
+
         return ChatResponse(
-            response=response["answer"],
-            confidence=response["confidence"]
+            statement=user_statement,
+            conversation=updated_conversation,
+            completed=False
         )
 
     except HTTPException:
@@ -109,8 +187,6 @@ async def chat(request: ChatRequest):
     except Exception as e:
         logger.error(f"Error generating response: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error generating response: {str(e)}")
-
-# Removed KB management endpoints
 
 if __name__ == "__main__":
     uvicorn.run(

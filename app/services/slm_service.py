@@ -1,4 +1,5 @@
 """
+slm_service.py
 SLM (Small Language Model) service using GPT4All for chat responses
 """
 
@@ -47,7 +48,7 @@ class SLMService:
         self, 
         query: str, 
         context_documents: List[Dict[str, Any]], 
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Any]] = None
     ) -> Dict[str, Any]:
         """Generate a response using the SLM with context"""
         try:
@@ -106,16 +107,25 @@ class SLMService:
         
         return "\n".join(context_parts)
     
-    def _build_conversation_history(self, history: Optional[List[Dict[str, str]]]) -> str:
-        """Build conversation history string"""
+    def _build_conversation_history(self, history: Optional[List[Any]]) -> str:
+        """Build conversation history string from ConversationMessage objects"""
         if not history:
             return ""
         
         history_parts = []
-        for entry in history[-5:]:  # Keep last 5 exchanges
-            if "user" in entry and "assistant" in entry:
-                history_parts.append(f"User: {entry['user']}")
-                history_parts.append(f"Assistant: {entry['assistant']}")
+        for entry in history[-10:]:  # Keep last 10 messages (5 exchanges)
+            # Handle ConversationMessage objects
+            if hasattr(entry, 'role') and hasattr(entry, 'message'):
+                if entry.role == "user":
+                    history_parts.append(f"User: {entry.message}")
+                elif entry.role == "agent":
+                    history_parts.append(f"Assistant: {entry.message}")
+            # Handle dict format for backward compatibility
+            elif isinstance(entry, dict):
+                if entry.get("role") == "user":
+                    history_parts.append(f"User: {entry.get('message', '')}")
+                elif entry.get("role") == "agent":
+                    history_parts.append(f"Assistant: {entry.get('message', '')}")
         
         return "\n".join(history_parts) + "\n" if history_parts else ""
     

@@ -5,14 +5,15 @@ A lightweight, CPU-only chatbot that answers questions by referencing a single s
 ## 🚀 Features
 
 - **Static Knowledge Base**: Reads from one text file you maintain externally
-- **Single Endpoint**: `POST /chat` with `{ "query": "..." }`
+- **Conversation-based API**: `POST /chat` with structured conversation format
 - **CPU-only SLM**: GPT4All for local, fast responses
 - **Minimal Dependencies**: Easy to install and run
 - **Configurable**: KB path and model via environment variables
+- **Smart Conversation Flow**: Automatic conversation start, continuation, and ending detection
 
 ## 📋 Requirements
 
-- Python 3.11 or higher
+- Python 3.9 or higher (tested on 3.9)
 - 4GB+ RAM (8GB recommended)
 - 2GB+ free disk space for models
 - No GPU required (CPU-only operation)
@@ -50,7 +51,6 @@ source venv/bin/activate
 
 # Start the application
 python -m app.main
-python -m app.main | cat
 ```
 
 Docker support removed to keep things minimal. You can add it later if needed.
@@ -61,13 +61,80 @@ Once the application is running, visit:
 - **API Documentation**: http://localhost:8000/docs
 - **Health Check**: http://localhost:8000/health
 
-### Endpoint
+### Chat Endpoint
+
+The `/chat` endpoint now uses a conversation-based format for structured dialogue.
+
+#### New Conversation Start
 ```bash
 curl -X POST "http://localhost:8000/chat" \
   -H "Content-Type: application/json" \
   -d '{
-    "query": "What are the best practices for conducting interviews?"
+    "statement": "",
+    "conversation": []
   }'
+```
+
+**Response:**
+```json
+{
+  "statement": "",
+  "conversation": [
+    {"role": "agent", "message": "Hi! How may I help you today?"}
+  ]
+}
+```
+
+#### Ongoing Conversation
+```bash
+curl -X POST "http://localhost:8000/chat" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "statement": "I am not able to add a job.",
+    "conversation": [
+      {"role": "agent", "message": "Hi! How may I help you today?"}
+    ]
+  }'
+```
+
+**Response:**
+```json
+{
+  "statement": "I am not able to add a job.",
+  "conversation": [
+    {"role": "agent", "message": "Hi! How may I help you today?"},
+    {"role": "user", "message": "I am not able to add a job."},
+    {"role": "agent", "message": "I understand. Could you tell me what error you'\''re seeing on the screen?"}
+  ]
+}
+```
+
+#### Conversation Ending
+```bash
+curl -X POST "http://localhost:8000/chat" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "statement": "Thanks for the help!",
+    "conversation": [
+      {"role": "agent", "message": "Hi! How may I help you today?"},
+      {"role": "user", "message": "I am not able to add a job."},
+      {"role": "agent", "message": "I understand. Could you tell me what error you'\''re seeing on the screen?"}
+    ]
+  }'
+```
+
+**Response:**
+```json
+{
+  "statement": "Thanks for the help!",
+  "conversation": [
+    {"role": "agent", "message": "Hi! How may I help you today?"},
+    {"role": "user", "message": "I am not able to add a job."},
+    {"role": "agent", "message": "I understand. Could you tell me what error you'\''re seeing on the screen?"},
+    {"role": "user", "message": "Thanks for the help!"},
+    {"role": "agent", "message": "I'\''m glad I could help. Have a great day!"}
+  ]
+}
 ```
 
 KB is managed externally. Update the file on disk and the server will auto-reload when it changes.
@@ -109,17 +176,35 @@ slm-chatbot-project/
 
 ### Test Chat Functionality
 ```bash
-# Test with HR-related questions
+# Test new conversation start
 curl -X POST "http://localhost:8000/chat" \
   -H "Content-Type: application/json" \
-  -d '{"query": "What are the key phases of the recruitment process?"}'
+  -d '{"statement": "", "conversation": []}'
 
+# Test ongoing conversation
 curl -X POST "http://localhost:8000/chat" \
   -H "Content-Type: application/json" \
-  -d '{"query": "How should I conduct behavioral interviews?"}'
+  -d '{
+    "statement": "What are the key phases of the recruitment process?",
+    "conversation": [
+      {"role": "agent", "message": "Hi! How may I help you today?"}
+    ]
+  }'
+
+# Test conversation ending
+curl -X POST "http://localhost:8000/chat" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "statement": "Thanks, that was helpful!",
+    "conversation": [
+      {"role": "agent", "message": "Hi! How may I help you today?"},
+      {"role": "user", "message": "What are the key phases of the recruitment process?"},
+      {"role": "agent", "message": "The key phases include..."}
+    ]
+  }'
 ```
 
-You can also visit http://localhost:8000/docs
+You can also visit http://localhost:8000/docs for interactive API documentation.
 
 ## 🔍 Troubleshooting
 
@@ -127,7 +212,7 @@ You can also visit http://localhost:8000/docs
 
 #### Port Already in Use
 ```bash
-# Change port in docker-compose.yml or use different port:
+# Run on a different port:
 uvicorn app.main:app --port 8001
 ```
 
@@ -173,19 +258,34 @@ For issues and questions:
 ### Regular Maintenance
 - Monitor disk space for model files
 - Update dependencies periodically
-- Backup vector database files
 - Review and update knowledge base content
 
 ### Updating the System
 ```bash
 # Pull latest changes
-git pull origin main
+git pull
 
 # Update dependencies
 pip install -r requirements.txt --upgrade
 
-# Restart the application
-docker-compose restart
+# Restart the application (stop and re-run)
+pkill -f "app.main" || true
+python -m app.main
+```
+
+## ▶️ Test Client (Optional)
+
+You can exercise the API with the included test client.
+
+```bash
+# In one terminal, run the server
+python -m app.main
+
+# In another terminal, run the test suite
+python test_client.py
+
+# Or run interactive chat mode
+python test_client.py interactive
 ```
 
 ---
